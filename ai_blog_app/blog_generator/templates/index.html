@@ -1,138 +1,123 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Blog Generator</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css">
-    <style>
-        @keyframes rotate{
-            from{
-                transform: rotate(0deg);
-            }
-            to{
-                transform: rotate(360deg);
-            }
-        }
+{% extends "base.html" %}
 
-        @-webkit-keyframes rotate{
-            from{
-                -webkit-transform: rotate(0deg);
-            }
-            to{
-                -webkit-transform: rotate(360deg);
-            }
-        }
-        .load{
-            width: 100px;
-            height: 100px;
-            margin: 110px auto 0;
-            border: solid 10px #8822aa;
-            border-radius: 50%;
-            border-right-color: transparent;
-            border-bottom-color: transparent;
-             --webkit-transition: all 0.5s ease-in;
-            --webkit-animation-name: rotate;
-            --webkit-animation-duration: 1.0s;
-            --webkit-animation-iteration-count: infinite;
-            --webkit-animation-timing-function: linear;
-  
-                transition:  all 0.5s ease-in;
-            animation-name: rotate;
-            animation-duration: 1.0s;
-            animation-iteration-count: infinite; 
-            animation-timing-function: linear;
+{% block title %}AI Blog Generator{% endblock %}
 
-        }
+{% block extra_head %}
+<style>
+    @keyframes rotate {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+    }
+    .load {
+        width: 100px;
+        height: 100px;
+        margin: 40px auto 0;
+        border: solid 10px #8822aa;
+        border-radius: 50%;
+        border-right-color: transparent;
+        border-bottom-color: transparent;
+        animation: rotate 1s linear infinite;
+    }
+</style>
+{% endblock %}
 
-    </style>
-</head>
-<body class="flex flex-col min-h-scrren bg-gray-100 font-sans antialised">
-    
-    <!-- Naving  -->
-     <nav class="bg-blue-600 p-4 text-white flex justify-between">
-        <div>
-            <h1 class="text-3xl font-bold">AI Blog Generator</h1>
+{% block content %}
+<div class="bg-white max-w-3xl mx-auto p-6 rounded-lg shadow-md">
+    <div class="text-center">
+        <h1 class="text-2xl font-semibold mb-4">Welcome to the AI Blog Generator</h1>
+        <p class="text-gray-700">
+            Generate high-quality blog articles from YouTube videos using artificial intelligence.
+            Simply paste a YouTube link below and let the AI write the article for you.
+            Every article you generate is saved to <a href="{% url 'all_blogs' %}" class="text-blue-600 hover:underline">My Blogs</a>.
+        </p>
+    </div>
+
+    <form id="generateForm" class="mt-6">
+        {% csrf_token %}
+        <h2 class="text-xl mb-2 font-semibold">Enter a YouTube video link</h2>
+        <div class="flex space-x-2">
+            <input id="youtubeLink" type="url" placeholder="Paste your link..." class="flex-grow p-2 border border-blue-400 rounded-l-md">
+            <button id="generateBlogButton" type="submit" class="bg-blue-600 text-white px-4 py-2 rounded-r-md hover:bg-blue-700 disabled:opacity-50">Generate</button>
         </div>
-        
-        <div>
-            <a href="#" class="text-white hover:underline">Welcom Mr.{{user.username}}</a>
-            <a href="logout" class="text-white hover:underline">Logout</a>
-        </div>
+    </form>
 
-     </nav>
-     <br>
-     <br>
-     <!-- Main -->
-     <div class="flex-grow container mx-auto mt-10 px-4 sm:px-0">
-        <div class="bg-white max-w-3xl mx-auto p-6 rounded-lg shadow-md transition-transform transform hover:scale-105 flex flex-col">
-             <!-- Introduction -->
-            <div class="text-center">
-               
-                <h1 class="text-2xl font-semibold mb-4">Welcom to the AI Blog Generator</h1>
-                <p class="text-gray-700">Generate high-quality blog articles from YouTube videos using artifcial intelligence. Simply enter the link to the
-                    YouTube video below and let the AI create the content for you!</p>
-            </div>
-            <!-- YouTube section -->
-            <div>
-                <h2 class="text-xl mb-4 font-semibold">Enter YouTube video link</h2>
-                <div class="flex space-x-4">
-                    <input id="youtubelink" type="url" placeholder="Paste your link..." class="flex-grow p-2 border border-blue-400 rounded-l-md">
-                    <button id="generateBlogButton" class="bg-blue-600 text-white px-4 py-2 rounded-r-md">Generate</button>
-                </div>
-            </div>
-             <!-- section for loading circal -->
-            <div id="loading-circle" class="load">
+    <div id="loading-circle" class="load" style="display: none;"></div>
 
-            </div>
-            <!-- Generated Blog Display Section -->
-            <section class="mt-10 flex-grow">
-                <h2 class="text-xl mb-4 font-semibold">Generated Blog Article</h2>
-                <div id="blogContent" class="mt-2 text-gray-700 space-y-4">
-                </div>
-            </section>
-     </div>
-     </div>
-     <footer class="text-center p-4 text-blacl mt-6">
-        Powered by <a href="#">Code With Awad</a>
-     </footer>
-        <script>
-        document.getElementById('generateBlogButton').addEventListener('click', async () => {
-            
+    <section class="mt-10">
+        <h2 class="text-xl mb-4 font-semibold">Generated blog article</h2>
+        <div id="blogContent" class="mt-2 text-gray-700"></div>
+    </section>
+</div>
+{% endblock %}
 
-            const youtubeLink = document.getElementById('youtubeLink').value;
-            const blogContent = document.getElementById('blogContent');
-            
-            if(youtubeLink) {
-                document.getElementById('loading-circle').style.display = 'block';
-                loadingIndicator.classList.remove('hidden');
-                blogContent.innerHTML = ''; // Clear previous content
+{% block scripts %}
+<script>
+    (function () {
+        const form = document.getElementById('generateForm');
+        const linkInput = document.getElementById('youtubeLink');
+        const button = document.getElementById('generateBlogButton');
+        const blogContent = document.getElementById('blogContent');
+        const loader = document.getElementById('loading-circle');
+        const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
 
-                const endpointUrl = '/generate-blog';
-                
-                try {
-                    const response = await fetch(endpointUrl, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({ link: youtubeLink })
-                    });
+        function showError(message) {
+            const paragraph = document.createElement('p');
+            paragraph.className = 'text-red-600';
+            paragraph.textContent = message;
+            blogContent.innerHTML = '';
+            blogContent.appendChild(paragraph);
+        }
 
-                    const data = await response.json();
+        function renderArticle(title, text) {
+            blogContent.innerHTML = '';
+            if (title) {
+                const heading = document.createElement('h3');
+                heading.className = 'text-lg font-semibold mb-3';
+                heading.textContent = title;
+                blogContent.appendChild(heading);
+            }
+            text.split(/\n{2,}/).forEach(function (block) {
+                const trimmed = block.trim();
+                if (!trimmed) { return; }
+                const paragraph = document.createElement('p');
+                paragraph.className = 'mb-3 leading-relaxed';
+                paragraph.textContent = trimmed;
+                blogContent.appendChild(paragraph);
+            });
+        }
 
-                    blogContent.innerHTML = data.content;
+        form.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            const youtubeLink = linkInput.value.trim();
+            if (!youtubeLink) {
+                showError('Please enter a YouTube link.');
+                return;
+            }
 
-                } catch (error) {
-                    console.error("Error occurred:", error);
-                    alert("Something went wrong. Please try again later.");
-                    
+            button.disabled = true;
+            loader.style.display = 'block';
+            blogContent.innerHTML = '';
+
+            try {
+                const response = await fetch("{% url 'generate_blog' %}", {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+                    body: JSON.stringify({ link: youtubeLink }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    showError(data.error || 'Something went wrong. Please try again later.');
+                } else {
+                    renderArticle(data.title, data.content);
                 }
-                document.getElementById('loading-circle').style.display = 'none';
-            } else {
-                alert("Please enter a YouTube link.");
+            } catch (error) {
+                console.error('Error occurred:', error);
+                showError('Something went wrong. Please try again later.');
+            } finally {
+                button.disabled = false;
+                loader.style.display = 'none';
             }
         });
-    </script>
-</body>
-</html>
+    })();
+</script>
+{% endblock %}
