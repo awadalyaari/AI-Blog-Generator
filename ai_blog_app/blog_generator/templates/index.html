@@ -27,12 +27,13 @@
         <h1 class="text-2xl font-semibold mb-4">Welcome to the AI Blog Generator</h1>
         <p class="text-gray-700">
             Generate high-quality blog articles from YouTube videos using artificial intelligence.
-            Simply paste a YouTube link below and let the AI write the article for you.
-            Every article you generate is saved to <a href="{% url 'all_blogs' %}" class="text-blue-600 hover:underline">My Blogs</a>.
+            Simply paste a YouTube link below — the AI works in the background and the article
+            appears here when it's ready. Every article is saved to
+            <a href="{% url 'all_blogs' %}" class="text-blue-600 hover:underline">My Blogs</a>.
         </p>
     </div>
 
-    <form id="generateForm" class="mt-6">
+    <form id="generateForm" class="mt-6" data-status-url-template="{% url 'generate_blog_status' 0 %}" data-blog-url-template="{% url 'blog_details' 0 %}">
         {% csrf_token %}
         <h2 class="text-xl mb-2 font-semibold">Enter a YouTube video link</h2>
         <div class="flex space-x-2">
@@ -53,12 +54,24 @@
 {% block scripts %}
 <script>
     (function () {
+        const POLL_INTERVAL_MS = 1500;
+        const MAX_POLL_ATTEMPTS = 400; // ~10 minutes
+
         const form = document.getElementById('generateForm');
         const linkInput = document.getElementById('youtubeLink');
         const button = document.getElementById('generateBlogButton');
         const blogContent = document.getElementById('blogContent');
         const loader = document.getElementById('loading-circle');
         const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+        const statusUrlTemplate = form.dataset.statusUrlTemplate;
+        const blogUrlTemplate = form.dataset.blogUrlTemplate;
+
+        function statusUrl(jobId) {
+            return statusUrlTemplate.replace('/0/', '/' + jobId + '/');
+        }
+        function blogUrl(blogId) {
+            return blogUrlTemplate.replace('/0/', '/' + blogId + '/');
+        }
 
         function showError(message) {
             const paragraph = document.createElement('p');
@@ -68,22 +81,34 @@
             blogContent.appendChild(paragraph);
         }
 
-        function renderArticle(title, text) {
-            blogContent.innerHTML = '';
-            if (title) {
-                const heading = document.createElement('h3');
-                heading.className = 'text-lg font-semibold mb-3';
-                heading.textContent = title;
+        function renderCompleted(data) {
+            blogContent.innerHTML = data.content_html;
+            if (data.title) {
+                const heading = document.createElement('p');
+                heading.className = 'text-blue-600 mt-4';
+                const link = document.createElement('a');
+                link.href = blogUrl(data.id);
+                link.className = 'hover:underline';
+                link.textContent = 'Saved to My Blogs — open article →';
+                heading.appendChild(link);
                 blogContent.appendChild(heading);
             }
-            text.split(/\n{2,}/).forEach(function (block) {
-                const trimmed = block.trim();
-                if (!trimmed) { return; }
-                const paragraph = document.createElement('p');
-                paragraph.className = 'mb-3 leading-relaxed';
-                paragraph.textContent = trimmed;
-                blogContent.appendChild(paragraph);
-            });
+        }
+
+        async function pollJob(jobId) {
+            for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
+                const response = await fetch(statusUrl(jobId));
+                if (!response.ok) {
+                    throw new Error('Failed to fetch job status');
+                }
+                const data = await response.json();
+                if (data.status === 'completed') { return data; }
+                if (data.status === 'failed') {
+                    throw new Error(data.error || 'Blog generation failed. Please try again.');
+                }
+                await new Promise(function (resolve) { setTimeout(resolve, POLL_INTERVAL_MS); });
+            }
+            throw new Error('Generation is taking too long. Check My Blogs later — the article will still be saved if it finishes.');
         }
 
         form.addEventListener('submit', async function (event) {
@@ -107,12 +132,12 @@
                 const data = await response.json();
                 if (!response.ok) {
                     showError(data.error || 'Something went wrong. Please try again later.');
-                } else {
-                    renderArticle(data.title, data.content);
+                    return;
                 }
+                renderCompleted(await pollJob(data.job_id));
             } catch (error) {
                 console.error('Error occurred:', error);
-                showError('Something went wrong. Please try again later.');
+                showError(error.message || 'Something went wrong. Please try again later.');
             } finally {
                 button.disabled = false;
                 loader.style.display = 'none';

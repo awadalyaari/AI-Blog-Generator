@@ -1,8 +1,9 @@
 # AI Blog Generator
 
-Turn YouTube videos into blog articles with AI. A Django app that downloads a video's
-audio track, transcribes it with **AssemblyAI**, and writes a readable article with the
-**OpenAI** API. Every generated article is saved per-user and can be browsed later.
+Turn YouTube videos into blog articles with AI. A Django app that grabs a video's
+captions (or downloads the audio and transcribes it with **AssemblyAI**), then writes a
+readable Markdown article with the **OpenAI** API. Generation runs as a background job,
+and every article is saved per-user and browsable later.
 
 > Originally built as a learning project (YouTube → pytube → AssemblyAI → OpenAI);
 > now refactored with environment-driven configuration, completed persistence features,
@@ -11,30 +12,48 @@ audio track, transcribes it with **AssemblyAI**, and writes a readable article w
 ## Features
 
 - 🔐 User accounts (signup / login / logout) with Django's password validation
-- 📝 One-click blog generation from a YouTube link (audio download → transcription → LLM)
-- 💾 Generated articles are saved to the database — **My Blogs** list + article detail pages
+- 📝 One-click blog generation from a YouTube link
+- ⚡ **Non-blocking:** requests return instantly; a background job runs the pipeline
+  while the page polls for the result (set `GENERATION_ASYNC=False` for synchronous mode)
+- 💰 **Captions first:** existing YouTube captions are used when available (free and
+  instant); only videos without captions fall back to audio download + paid transcription
+- 💾 Generated articles are saved to the database — paginated **My Blogs** list + article
+  detail pages
+- 🖋️ Articles render as Markdown, HTML-escaped first so generated content can never
+  inject scripts
 - 🛡️ CSRF-protected endpoints, POST-only logout, per-user data isolation, input validation
 - 🧹 Temporary audio files are cleaned up after every run
-- ✅ Test suite (21 tests) and GitHub Actions CI
+- ✅ Test suite (30+ tests) and GitHub Actions CI
 
 ## How it works
 
 ```
-YouTube link → yt-dlp (download audio) → AssemblyAI (transcribe) → OpenAI (write article)
-                                                                    ↓
-                                                      saved to DB → My Blogs page
+YouTube link → POST /generate-blog/ → GenerationJob created → 202 {job_id}
+                                            │ (background thread)
+                    captions available? ──yes──▶ YouTube captions (free)
+                            │no                        │
+                            ▼                          ▼
+                yt-dlp download audio ──▶ AssemblyAI        │
+                            │                              │
+                            └──────────┬───────────────────┘
+                                       ▼
+                          OpenAI (Chat Completions) → Markdown article
+                                       ▼
+                        Blog saved → frontend polls GET /generate-blog/<id>/status/
 ```
 
-The pipeline lives in `ai_blog_app/blog_generator/services.py`; the HTTP layer in
-`views.py`. Failures at any step surface as friendly JSON errors — missing API keys,
-invalid links, transcription or generation failures are all handled.
+The pipeline lives in `ai_blog_app/blog_generator/services.py`, the job worker in
+`jobs.py`, and the HTTP layer in `views.py`. Failures at any step surface as friendly
+JSON errors — missing API keys, invalid links, transcription or generation failures are
+all handled.
 
 ## Tech stack
 
 - Python 3.11+ / Django 5.2
 - SQLite by default; PostgreSQL via `DATABASE_URL` (e.g. Neon, Supabase) using `dj-database-url`
-- `yt-dlp` for audio download (replaces the unmaintained `pytube`)
+- `youtube-transcript-api` for captions, `yt-dlp` for audio download (replaces `pytube`)
 - `assemblyai` for transcription, `openai` (Chat Completions API) for article generation
+- `markdown` for rendering articles as HTML (input escaped first)
 - Tailwind CSS (bundled locally in `static/css/`)
 
 ## Getting started
@@ -43,7 +62,7 @@ invalid links, transcription or generation failures are all handled.
 
 - Python 3.11+
 - An [OpenAI](https://platform.openai.com/) API key
-- An [AssemblyAI](https://www.assemblyai.com/) API key
+- An [AssemblyAI](https://www.assemblyai.com/) API key (only used for videos without captions)
 
 ### 2. Install
 
@@ -60,15 +79,17 @@ cp ai_blog_app/.env.example ai_blog_app/.env
 # then edit ai_blog_app/.env and set your keys
 ```
 
-| Variable                | Required | Default                        | Purpose                                        |
-| ----------------------- | -------- | ------------------------------ | ---------------------------------------------- |
-| `DJANGO_SECRET_KEY`     | prod     | insecure dev key               | Django secret key                              |
-| `DJANGO_DEBUG`          | no       | `True`                         | Set `False` in production                      |
-| `DJANGO_ALLOWED_HOSTS`  | prod     | `*` while `DEBUG=True`         | Comma-separated host list when `DEBUG=False`   |
-| `DATABASE_URL`          | no       | local SQLite file              | Any Django database URL (e.g. Postgres)        |
-| `OPENAI_API_KEY`        | yes      | —                              | OpenAI API key                                 |
-| `OPENAI_MODEL`          | no       | `gpt-4o-mini`                  | Model used for article generation              |
-| `ASSEMBLYAI_API_KEY`    | yes      | —                              | AssemblyAI API key                             |
+| Variable                | Required | Default          | Purpose                                      |
+| ----------------------- | -------- | ---------------- | -------------------------------------------- |
+| `DJANGO_SECRET_KEY`     | prod     | insecure dev key | Django secret key                            |
+| `DJANGO_DEBUG`          | no       | `True`           | Set `False` in production                    |
+| `DJANGO_ALLOWED_HOSTS`  | prod     | `*` while `DEBUG=True` | Comma-separated hosts when `DEBUG=False` |
+| `DATABASE_URL`          | no       | local SQLite     | Any Django database URL (e.g. Postgres)      |
+| `OPENAI_API_KEY`        | yes      | —                | OpenAI API key                               |
+| `OPENAI_MODEL`          | no       | `gpt-4o-mini`    | Model used for article generation            |
+| `ASSEMBLYAI_API_KEY`    | fallback | —                | Used when a video has no captions            |
+| `GENERATION_ASYNC`      | no       | `True`           | `False` = run pipeline inside the request    |
+| `BLOGS_PER_PAGE`        | no       | `6`              | Articles per page on My Blogs                |
 
 ### 4. Run
 
@@ -79,8 +100,10 @@ python manage.py runserver
 ```
 
 Open http://127.0.0.1:8000, sign up, paste a YouTube link, and generate your first article.
+The POST returns immediately; the page polls the job status until the article appears.
 
-The Django admin is available at `/admin/` (`python manage.py createsuperuser`).
+The Django admin is available at `/admin/` (`python manage.py createsuperuser`) —
+blogs and generation jobs (with statuses and errors) are both visible there.
 
 ## Testing & linting
 
@@ -100,9 +123,11 @@ on every push and pull request — using SQLite, so no secrets are needed in CI.
 ai_blog_app/
 ├── ai_blog_app/            # Django project (settings, urls, wsgi/asgi)
 ├── blog_generator/
-│   ├── models.py           # Blog model (user FK, title, link, content)
-│   ├── services.py         # yt-dlp / AssemblyAI / OpenAI integrations
-│   ├── views.py            # pages, auth, JSON generation endpoint
+│   ├── models.py           # Blog + GenerationJob models
+│   ├── services.py         # captions / yt-dlp / AssemblyAI / OpenAI integrations
+│   ├── jobs.py             # background worker (thread-based; swap for Celery if needed)
+│   ├── rendering.py        # safe Markdown → HTML rendering
+│   ├── views.py            # pages, auth, generation + status endpoints
 │   ├── templates/          # base + index/login/signup/blog list/detail
 │   └── tests.py
 ├── static/css/             # Tailwind CSS
@@ -116,13 +141,15 @@ requirements.txt            # pinned runtime dependencies
 - **No secrets live in the code.** All credentials come from environment variables
   (`.env`, which is gitignored). If a secret was ever committed, rotate it — removing it
   from the code alone does not remove it from git history.
-- The generation endpoint requires login, sends errors as JSON, and validates that the
-  submitted link is a real http(s) URL before touching external services.
+- Article content is HTML-escaped before Markdown rendering, so transcript/LLM output
+  can never inject scripts.
+- The generation endpoints require login and validate that the submitted link is a real
+  http(s) URL before touching external services; job status is only visible to its owner.
 - Articles are only visible to the user who generated them.
 
 ## Roadmap ideas
 
-- Background job queue so long videos don't block the request (Celery / Django-Q)
-- Render markdown instead of plain text
-- Use YouTube captions when available (free + faster than paid transcription)
-- Password reset emails, pagination for My Blogs
+- Swap the thread-based worker for Celery/Django-Q + Redis when scaling up
+- Password reset emails
+- Progress events via WebSockets/SSE instead of polling
+- Deployment guide (Docker, gunicorn/whitenoise)
