@@ -5,3 +5,5 @@ openai==3.65.0
 assemblyai==1.10.14
 yt-dlp==2026.11.23
 psycopg[binary]==3.3.9
+markdown==3.11.4
+youtube-transcript-api==1.2.6

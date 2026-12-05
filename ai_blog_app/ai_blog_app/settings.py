@@ -39,6 +39,12 @@ if DEBUG:
 else:
     ALLOWED_HOSTS = [host.strip() for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if host.strip()]
 
+# Blog generation
+# Run the generation pipeline on a background thread with a polled job status
+# endpoint (True). Set False to run it synchronously inside the request.
+GENERATION_ASYNC = _env_flag("GENERATION_ASYNC", default=True)
+BLOGS_PER_PAGE = int(os.environ.get("BLOGS_PER_PAGE", "6"))
+
 # Application definition
 
 INSTALLED_APPS = [

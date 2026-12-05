@@ -10,4 +10,5 @@ urlpatterns = [
     path("blogs/", views.all_blogs, name="all_blogs"),
     path("blogs/<int:blog_id>/", views.blog_details, name="blog_details"),
     path("generate-blog/", views.generate_blog, name="generate_blog"),
+    path("generate-blog/<int:job_id>/status/", views.generate_blog_status, name="generate_blog_status"),
 ]
